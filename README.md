@@ -2,7 +2,9 @@
 
 用于研究第一代 Canon EOS 6D 录像连续对焦的 C99 控制器。它接收实时画面的亮度样本和镜头状态，计算下一次对焦步进。这个公开版本可以在电脑上编译、运行和修改。
 
-**v0.1.0-alpha.1 是源码预发布。** 测试使用模拟画面与镜头。本版本尚未完成 EOS 6D 实机录像跟焦验证，发行包不含可通过相机更新菜单安装的 FIR。
+**v0.2.0-alpha.1 / R10 是实验固件预发布。** 下载页提供 `6DCAFR10.FIR`，目标为第一代 EOS 6D、1.1.8 固件基线。实际机身接受更新、重启和录像跟焦仍待实测。刷写可能导致相机无法启动，恢复流程尚未验证。安装和测试步骤见 [R10 安装说明](docs/R10-install.md)。
+
+此版本纳入机身适配器、原厂菜单接入和启动扩展源码。通过 `make test` 可复现电脑上的三组控制器测试。ARM 集成测试使用本地研究环境中的原厂映像，测试结果随发行包提供。
 
 ## 运行测试
 
@@ -27,6 +29,14 @@ make test
 120 秒的闭环测试依次给出四个目标位置，让模拟镜头轮流延迟 280、520、900 毫秒恢复空闲。此版本发出 30 次步进，每段最后 10 秒内都曾到达距目标一个模拟步长以内。该结果衡量能否重新接近目标。实拍画面的清晰率、拉风箱幅度、镜头噪声及各型号兼容性仍待测量。
 
 ## 源码与参考
+
+机身工作任务见 [caf118_worker.c](src/caf118_worker.c)，菜单接入见 [caf118_movie_menu.c](src/caf118_movie_menu.c)，启动与 RAM/ROM 放置见 [caf118_boot.c](src/caf118_boot.c) 和 [extension.ld](extension.ld)。使用 GNU Arm Embedded 10.3 可编译与 R10 封装所用扩展一致的二进制：
+
+```sh
+ARM_BINPATH=/path/to/gcc-arm-none-eabi-10.3-2021.10/bin bash build-arm.sh
+```
+
+输出 `build/caf118_extension.bin` 是中间扩展，不能直接放卡更新。完整 FIR 需原厂映像和本地封装工具；本仓库的脚本只复现扩展及电脑测试。发行附件中的 `release.json` 记录扩展、FIR 和源码版本的对应关系。
 
 清晰度度量和搜索算法见 [caf_core.h](include/caf_core.h)，状态机见 [caf6_service.c](src/caf6_service.c)，命令和回报处理见 [caf6_app.c](src/caf6_app.c)。测试中的发送函数和镜头模型可作为调用示例。[应用层测试](tests/test_app.c) · [闭环测试](tests/test_service.c)
 
