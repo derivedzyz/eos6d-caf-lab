@@ -1,0 +1,9 @@
+/build/
+*.o
+*.FIR
+*.fir
+*.bin
+*.elf
+*.rom
+*.key
+*.pem
