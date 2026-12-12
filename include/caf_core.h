@@ -34,6 +34,9 @@ enum { CAF_BASE, CAF_SEARCH, CAF_RETURN, CAF_HOLD, CAF_FAULT };
 struct caf_control {
     int phase, direction, moves, flat, loss, warm;
     uint32_t previous, anchor;
+    int uphill;
+    unsigned rising;
+    uint32_t rise_floor;
 };
 static void caf_reset(struct caf_control *c)
 {
@@ -56,14 +59,23 @@ static int caf_decide(struct caf_control *c, uint32_t score, int drop_percent)
     }
     if (c->phase == CAF_RETURN) {
         c->phase = CAF_HOLD; c->anchor = score; c->loss = 0;
+        /* The correction step after overshooting points away from a
+         * continuing subject. Prefer the last measured improving step. */
+        if (c->uphill) c->direction = c->uphill;
         return 0;
     }
     if (c->phase == CAF_HOLD) {
-        if (score > c->anchor) c->anchor = score;
+        /* A short highlight must not raise the reference permanently.
+         * Confirm improvement on three observations at the same position. */
+        if (score > c->anchor) {
+            if (!c->rising || score < c->rise_floor) c->rise_floor = score;
+            if (++c->rising == 3) { c->anchor = c->rise_floor; c->rising = 0; }
+        } else c->rising = 0;
         if ((uint64_t)score * 100 < (uint64_t)c->anchor * (100-drop_percent)) c->loss++;
         else c->loss = 0;
         if (c->loss < 3) return 0;
         c->phase = CAF_SEARCH; c->moves = 0; c->flat = 0; c->loss = 0;
+        c->uphill = 0;
         c->previous = score;
         return caf_issue(c, c->direction);
     }
@@ -77,7 +89,18 @@ static int caf_decide(struct caf_control *c, uint32_t score, int drop_percent)
         c->flat = 0;
         return caf_issue(c, c->direction);
     }
-    if (delta <= (int64_t)tolerance) c->flat++; else c->flat = 0;
+    if (delta <= (int64_t)tolerance) c->flat++;
+    else {
+        c->flat = 0; c->uphill = c->direction;
+        /* Reacquiring a previously measured peak: avoid stepping beyond it
+         * solely to rediscover a decline. A wrong first probe can only
+         * return to the degraded starting score, below this narrow band. */
+        if (c->anchor && (uint64_t)score*100 >= (uint64_t)c->anchor*98 &&
+            (uint64_t)score*100 <= (uint64_t)c->anchor*102) {
+            c->phase = CAF_HOLD; c->anchor = score;
+            return 0;
+        }
+    }
     if (c->flat >= 2) {
         c->phase = CAF_HOLD; c->anchor = score; return 0;
     }

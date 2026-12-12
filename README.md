@@ -2,9 +2,9 @@
 
 用于研究第一代 Canon EOS 6D 录像连续对焦的 C99 控制器。它接收实时画面的亮度样本和镜头状态，计算下一次对焦步进。这个公开版本可以在电脑上编译、运行和修改。
 
-**v0.2.0-alpha.1 / R10 是实验固件预发布。** 下载页提供 `6DCAFR10.FIR`，目标为第一代 EOS 6D、1.1.8 固件基线。实际机身接受更新、重启和录像跟焦仍待实测。刷写可能导致相机无法启动，恢复流程尚未验证。安装和测试步骤见 [R10 安装说明](docs/R10-install.md)。
+**[R11 实验版 · v0.3.0-alpha.1](https://github.com/derivedzyz/eos6d-caf-lab/releases/tag/v0.3.0-alpha.1)** 仅面向第一代 EOS 6D，基于 1.1.8，运行时不依赖魔灯。发行页提供 `6DCAFR11.FIR`、源码包、SHA-256 校验清单和测试记录。刷写前请阅读 [R11 改动与实测步骤](docs/R11.md)。机身能否接受更新、正常启动和持续跟焦尚未实测。刷写失败可能导致相机无法启动，恢复流程尚未验证。
 
-此版本纳入机身适配器、原厂菜单接入和启动扩展源码。通过 `make test` 可复现电脑上的三组控制器测试。ARM 集成测试使用本地研究环境中的原厂映像，测试结果随发行包提供。
+R11 处理了取景暂停通知先于录像通知到达的情况。镜头响应较慢时，控制器会提前判断是否重新对焦。中央区域亮度正常但缺少纹理时，镜头会停住并等待有效画面。九组模拟中，焦点与目标相差不超过一个模拟步长的采样占比由 60.3% 提高到 83.7%。实拍清晰率和具体镜头兼容性仍待验证。
 
 ## 运行测试
 
@@ -22,6 +22,18 @@ make test
 | `test_service` | 镜头报忙时等待，恢复空闲后等待稳定画面，处理超时、限位以及录像切换 |
 | `test_app` | 将菜单请求和镜头回报交给控制器，核对命令回显、完成通知及异常顺序 |
 
+在仓库根目录运行 `make -s benchmark` 可输出 R11 在 24、25、30 帧/秒和三种镜头响应延迟下的九组 CSV 数据。发行附件 `R11-AF-source.zip` 还包含 R10 的对照代码。进入解压后的目录即可用同一测试程序比较两个版本。
+
+```sh
+mkdir -p build
+cc -std=c99 -O2 -Ibaseline-r10/include baseline-r10/src/caf6_service.c tests/compare_video.c -o build/r10
+cc -std=c99 -O2 -Iinclude src/caf6_service.c tests/compare_video.c -o build/r11
+./build/r10
+./build/r11
+```
+
+完整 ARM 集成测试需要本地研究环境中的原厂映像，发行页附有 86 项测试的记录。
+
 ## 为什么要等镜头空闲
 
 机身收到一次移动的完成通知时，镜头可能还在报忙。此时若立即恢复清晰度采样，过渡帧会影响下一步判断。在默认配置下，控制器等到空闲后，再等待至少 200 毫秒和三个新帧。若完成通知后持续报忙达到 1500 毫秒，控制器停止这次跟焦。
@@ -30,7 +42,7 @@ make test
 
 ## 源码与参考
 
-机身工作任务见 [caf118_worker.c](src/caf118_worker.c)，菜单接入见 [caf118_movie_menu.c](src/caf118_movie_menu.c)，启动与 RAM/ROM 放置见 [caf118_boot.c](src/caf118_boot.c) 和 [extension.ld](extension.ld)。使用 GNU Arm Embedded 10.3 可编译与 R10 封装所用扩展一致的二进制：
+机身工作任务见 [caf118_worker.c](src/caf118_worker.c)，菜单接入见 [caf118_movie_menu.c](src/caf118_movie_menu.c)，启动与 RAM/ROM 放置见 [caf118_boot.c](src/caf118_boot.c) 和 [extension.ld](extension.ld)。使用 GNU Arm Embedded 10.3 可编译与 R11 封装所用扩展一致的二进制。
 
 ```sh
 ARM_BINPATH=/path/to/gcc-arm-none-eabi-10.3-2021.10/bin bash build-arm.sh

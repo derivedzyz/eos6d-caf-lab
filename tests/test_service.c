@@ -28,13 +28,14 @@ static void start(struct caf6_service *s,unsigned mode)
 static void long_recording(void)
 {
     struct caf6_service s; struct caf6_request r;
-    int position=0; unsigned moves=0,segments[3]={0};
+    int position=0; unsigned moves=0,segments[3]={0},near=0,error=0;
     start(&s,2);
     /* Three simulated minutes, a moving focus plane and a lens whose contrast
      * peaks at that plane. No synthetic scene reset to bypass search limits. */
     for (unsigned tick=1;tick<=9000;tick++) {
         int t=(tick/75)%20, target=t<=10 ? t : 20-t;
         int distance=position-target; if (distance<0) distance=-distance;
+        near+=distance<=1; error+=distance;
         int amplitude=60-distance*4; if (amplitude<6) amplitude=6;
         for (unsigned y=0;y<96;y++) for (unsigned x=0;x<128;x++) {
             pixels[(y*128+x)*2]=128;
@@ -48,6 +49,10 @@ static void long_recording(void)
         assert(s.mode==2 && s.fault==C6_OK);
     }
     assert(moves>40 && segments[0] && segments[1] && segments[2]);
+    printf("Moving target: within one step %u/9000, total absolute error %u step-frames.\n",near,error);
+    fflush(stdout);
+    /* R10: 6895 samples near the target, error 9889, 231 drives. */
+    assert(near>=8100 && error<8000 && moves<200);
     printf("PASS: 180-second synthetic moving-focus recording: %u moves (%u/%u/%u per minute), mode remains enabled.\n",
            moves,segments[0],segments[1],segments[2]);
 }
@@ -96,10 +101,41 @@ static void delayed_lens_recording(void)
     frame.focus_busy=0;
     printf("PASS: delayed lens, four target holds over 120 s, %u moves, all four reached within one simulated step during the last 10 s of each hold.\n",moves);
 }
+static void parked_recording(void)
+{
+    struct caf6_service s; struct caf6_request r;
+    start(&s,2);
+    unsigned moves=0,after=0,first=0;
+    int position=0;
+    for (unsigned tick=1;tick<=400;tick++) {
+        frame.now_ms=tick*40; frame.sequence++;
+        frame.recording_starting=tick>=70 && tick<85;
+        frame.scene_epoch=tick<70 ? 0 : tick<75 ? 1 : 2;
+        int target=tick<280 ? 4 : 8;
+        int d=position-target; if(d<0)d=-d;
+        int amplitude=72-6*d;
+        if(tick==115 || tick==116) amplitude=100;
+        if(tick>=150 && tick<210) amplitude=0;
+        for(unsigned y=0;y<96;y++) for(unsigned x=0;x<128;x++)
+            pixels[(y*128+x)*2+1]=128+(x/2%2 ? amplitude : -amplitude);
+        if (caf6_poll(&s,&frame,&r)) {
+            if(tick>=70 && tick<280) after++;
+            if(tick>=280 && !first) first=r.direction>0 ? 1 : 2;
+            position+=r.direction; moves++;
+            caf6_drive_event(&s,r.id,1,1,0,0,frame.now_ms,frame.sequence);
+        }
+        if(tick==69) assert(position==4 && s.control.phase==CAF_HOLD);
+    }
+    printf("Record start, 2-frame highlight, 60 flat frames: %u unwanted moves, mode %u, fault %d, final position %d/8, total moves %u.\n",
+           after,s.mode,s.fault,position,moves);
+    fflush(stdout);
+    assert(after==0 && first==1 && position==8 && s.mode==2 && s.fault==C6_OK);
+}
 int main(void)
 {
     long_recording();
     delayed_lens_recording();
+    parked_recording();
     image(); struct caf6_service s; struct caf6_request r;
     caf6_init(&s); assert(s.phase==C6_OFF && !s.mode);
     for(int i=0;i<20;i++) { advance(); assert(!caf6_poll(&s,&frame,&r)); }
@@ -119,6 +155,16 @@ int main(void)
     advance(); assert(!caf6_poll(&s,&frame,&r) && s.phase==C6_SETTLE);
     advance(); assert(!caf6_poll(&s,&frame,&r) && s.phase==C6_SAMPLE);
     advance(); assert(!caf6_poll(&s,&frame,&r)); /* no pre-motion filter samples */
+    start(&s,2); r=request(&s);
+    uint32_t issued=frame.now_ms;
+    frame.now_ms+=80;
+    caf6_drive_event(&s,r.id,1,1,0,0,frame.now_ms,frame.sequence);
+    for (unsigned j=0;j<4;j++) {
+        frame.focus_busy=!(j%2);
+        frame.now_ms+=80; frame.sequence++;
+        assert(!caf6_poll(&s,&frame,&r) && s.phase==C6_SETTLE);
+    }
+    assert(s.drive_ms==frame.now_ms-issued);
     start(&s,2); request(&s); frame.now_ms+=1500;
     assert(!caf6_poll(&s,&frame,&r) && s.fault==C6_TIMEOUT && s.lockout);
     caf6_stop(&s); assert(!caf6_enable(&s,2,&cfg,frame.now_ms,frame.sequence));

@@ -163,10 +163,12 @@ static void consume(const struct event *event)
                     event->now-runtime.pending_edge_since<RECORD_EDGE_WAIT_MS) {
                     runtime.pending_edge_reason=0;
                     runtime.record_transition=1; runtime.transition_ready=0;
-                    runtime.transition_from_drive=runtime.app.service.pending.id!=0;
+                    runtime.transition_from_drive=runtime.app.service.pending.id!=0 ||
+                        runtime.app.service.phase==C6_SETTLE;
                     runtime.transition_since=event->now;
                 }
             }
+            if (i==RECORD && runtime.record_transition) runtime.transition_ready=0;
             runtime.values[i]=event->value;
             runtime.seen|=1u<<i;
             if (i!=FOCUS) ++runtime.scene;
@@ -221,15 +223,18 @@ int caf118_worker_cycle(void)
     unsigned ready=environment();
     unsigned transition_pause=0;
     unsigned focus=runtime.values[FOCUS];
-    unsigned edge_eligible=runtime.app.service.phase==C6_SAMPLE &&
+    unsigned sampling=runtime.app.service.phase==C6_SAMPLE;
+    unsigned active=runtime.app.service.phase==C6_WAIT_DRIVE ||
+                    runtime.app.service.phase==C6_SETTLE;
+    unsigned edge_eligible=(sampling || active) &&
         runtime.app.service.mode==2 && runtime.lease==caf118_foreign_epoch &&
         !runtime.overflow && runtime.values[RECORD]==0 &&
         (focus==1 || focus==3) && !check_environment(1);
     if (!runtime.record_transition && !runtime.pending_edge_reason && edge_eligible &&
-        (focus==3 || runtime.values[LV]==1)) {
-        /* While parked, an idle-to-busy or LV-stop report may lead REC by
-         * a dispatch cycle. No drive or automatic restart without a REC edge. */
-        runtime.pending_edge_reason=focus==3 ? 0x6003u : 0xd001u;
+        ((sampling && focus==3) || runtime.values[LV]==1)) {
+        /* LV may stop before REC in any active phase. Busy alone during
+         * our own motor step is normal and must not open this window. */
+        runtime.pending_edge_reason=runtime.values[LV]==1 ? 0xd001u : 0x6003u;
         runtime.pending_edge_since=now;
     }
     if (runtime.pending_edge_reason) {
@@ -249,7 +254,9 @@ int caf118_worker_cycle(void)
             conflict(0x5000u | ((runtime.values[RECORD]&15u)<<4) |
                      (runtime.values[FOCUS]&15u)); /* bounded transition */
         } else {
-            unsigned stable=ready && runtime.values[RECORD]==2 && runtime.values[FOCUS]==1;
+            /* An aborted or very short take can return straight to standby.
+             * Both endpoints need a stable interval after the last edge. */
+            unsigned stable=ready && runtime.values[RECORD]!=1 && runtime.values[FOCUS]==1;
             if (!stable) runtime.transition_ready=0;
             else if (!runtime.transition_ready) {
                 runtime.transition_ready=1; runtime.transition_ready_since=now;
@@ -303,8 +310,6 @@ int caf118_worker_cycle(void)
     /* DONE and the separate focus-idle notification need not arrive together.
      * Retain ownership through the bounded settle phase. owned_step still
      * requires idle, so this cannot issue a second command while busy. */
-    unsigned active=runtime.app.service.phase==C6_WAIT_DRIVE ||
-                    runtime.app.service.phase==C6_SETTLE;
     unsigned exclusive=caf118_request_hook_verified() && caf118_af_hook_verified() && runtime.lease==caf118_foreign_epoch &&
         (runtime.values[FOCUS]==1 || (active && runtime.values[FOCUS]==3) || transition_pause);
     if (runtime.app.service.mode==2 && !exclusive) {

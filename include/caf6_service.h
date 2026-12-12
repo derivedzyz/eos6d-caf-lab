@@ -27,7 +27,7 @@ struct caf6_service {
     unsigned mode, invalid, ack, done, lockout;
     uint32_t last_frame, fresh_ms, deadline_start, settle_frame, scene_epoch, next_id;
     uint32_t raw_score, score, drive_ms;
-    uint32_t completed_ms;
+    uint32_t completed_ms, drive_started_ms;
     unsigned waiting_for_idle;
     int last_luma;
     struct caf6_request pending;

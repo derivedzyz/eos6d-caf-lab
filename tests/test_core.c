@@ -121,7 +121,18 @@ static void robustness_tests(void)
         fast_moves+=!!caf_decide(&fast,s,8);
         if(caf_filtered(&f,s,1,&out)) stable_moves+=!!caf_decide(&stable,out,8);
     }
-    assert(stable_moves==0 && fast_moves>0);
+    assert(stable_moves==0 && fast_moves==0);
+    /* Two hot frames also pass a median-of-three. Neither should change
+     * the fixed-scene reference. A sustained gain must still be learned. */
+    for(int i=0;i<12;i++) {
+        assert(caf_filtered(&f,i<2 ? 30000 : 10000,1,&out));
+        assert(!caf_decide(&stable,out,8));
+    }
+    assert(stable.anchor==10000);
+    for(int i=0;i<3;i++) assert(!caf_decide(&stable,12000,8));
+    assert(stable.anchor==12000);
+    for(int i=0;i<2;i++) assert(!caf_decide(&stable,10000,8));
+    assert(caf_decide(&stable,10000,8)!=0);
     printf("Spike regression: Fast %d planned moves, Stable %d (synthetic fixed scene).\n",fast_moves,stable_moves);
     /* Integrated Stable pipeline, clearing stale samples after each motor step. */
     for(int direction=-1;direction<=1;direction+=2) {
